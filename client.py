@@ -13,6 +13,7 @@ Usage:
     python client.py create-user 10 alice          # explicit positive user ID
     python client.py follow 11 10                  # user 11 follows user 10
     python client.py post 10 "Hello world" img.jpg
+    python client.py edit-post 1 "Updated caption" new-img.jpg
     python client.py like 1 11                     # use the returned post ID
     python client.py comment 1 11 "Nice pic!"       # use the returned post ID
     python client.py feed 11
@@ -169,6 +170,11 @@ def create_post(user_id, caption, image_url=""):
                         {"author": user_id, "caption": caption,
                          "content": image_url})
 
+def edit_post(post_id, caption, image_url):
+    return send_request("post", "PUT", f"/posts/{post_id}",
+                        {"caption": caption, "content": image_url})
+
+
 def like_post(post_id, user_id):
     return send_request("post", "POST", f"/posts/{post_id}/likes",
                         {"user_id": user_id})
@@ -313,6 +319,7 @@ def main(argv=None):
     s = sub.add_parser("create-user");   s.add_argument("user_id", type=positive_id); s.add_argument("username")
     s = sub.add_parser("follow");        s.add_argument("user_id", type=positive_id); s.add_argument("target_id", type=positive_id)
     s = sub.add_parser("post");          s.add_argument("user_id", type=positive_id); s.add_argument("caption"); s.add_argument("image_url", nargs="?", default="")
+    s = sub.add_parser("edit-post");     s.add_argument("post_id", type=positive_id); s.add_argument("caption"); s.add_argument("image_url")
     s = sub.add_parser("like");          s.add_argument("post_id", type=positive_id); s.add_argument("user_id", type=positive_id)
     s = sub.add_parser("comment");       s.add_argument("post_id", type=positive_id); s.add_argument("user_id", type=positive_id); s.add_argument("text")
     s = sub.add_parser("feed");          s.add_argument("user_id", type=positive_id)
@@ -331,6 +338,7 @@ def main(argv=None):
         "create-user":   lambda: create_user(a.user_id, a.username),
         "follow":        lambda: follow(a.user_id, a.target_id),
         "post":          lambda: create_post(a.user_id, a.caption, a.image_url),
+        "edit-post":     lambda: edit_post(a.post_id, a.caption, a.image_url),
         "like":          lambda: like_post(a.post_id, a.user_id),
         "comment":       lambda: comment_post(a.post_id, a.user_id, a.text),
         "feed":          lambda: get_feed(a.user_id),

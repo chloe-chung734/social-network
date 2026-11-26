@@ -2,7 +2,8 @@
 
 Post uses it to find a record's owner through one entry peer (/lookup), then
 reads or writes the record on that owner (/records/get, /records/put,
-/records/delete). Set CHORD_ENTRY_PEER to choose the entry peer.
+/records/delete). Set CHORD_ENTRY_PEER to choose the entry peer and optionally
+CHORD_ENTRY_PEERS to a comma-separated list of fallback entry URLs.
 """
 
 import hashlib
@@ -39,6 +40,9 @@ class ChordClient:
     def __init__(self, entry_peer=None, timeout=2.0, message_context=None):
         self.entry_peer = (entry_peer or os.getenv(
             "CHORD_ENTRY_PEER", DEFAULT_ENTRY_PEER)).rstrip("/")
+        self.fallback_peers = list(dict.fromkeys(
+            url.strip().rstrip("/") for url in os.getenv("CHORD_ENTRY_PEERS", "").split(",")
+            if url.strip()))
         self.timeout = float(timeout)
         self.session = requests.Session()
         self.message_context = message_context
@@ -109,13 +113,22 @@ class ChordClient:
     def lookup(self, key, request_id, deadline=None):
         if type(key) is not int or not 0 <= key < RING_SIZE:
             raise ValueError("routing key must be an integer in [0, 31]")
-        result = self._post(self.entry_peer, "/lookup", {
-            "key": key,
-        }, request_id, deadline)
-        owner = result.get("owner")
-        if not isinstance(owner, dict) or not isinstance(owner.get("url"), str):
-            raise ChordUnavailable("lookup response has no owner.url")
-        return owner
+        peers = list(dict.fromkeys([self.entry_peer] + self.fallback_peers))
+        # Only discovery is retried. A mutation is still sent exactly once.
+        for index, peer in enumerate(peers):
+            try:
+                result = self._post(peer, "/lookup", {"key": key}, request_id, deadline)
+                owner = result.get("owner")
+                if not isinstance(owner, dict) or not isinstance(owner.get("url"), str):
+                    raise ChordUnavailable("lookup response has no owner.url")
+                return owner
+            except (ChordUnavailable, ChordTimeout):
+                if index == len(peers) - 1 or (deadline is not None and
+                                              time.monotonic() >= deadline):
+                    raise
+                if self.message_context is not None:
+                    self.message_context.log("CHORD_ENTRY_UNAVAILABLE", request_id,
+                                             url=peer, next_url=peers[index + 1])
 
     def get(self, record_id, routing_key, request_id, deadline=None):
         owner = self.lookup(routing_key, request_id, deadline)

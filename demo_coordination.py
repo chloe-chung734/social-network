@@ -237,7 +237,7 @@ def make_cluster(runs_dir, hosts):
     return cluster
 
 
-def run_demo(runs_dir=None, hosts="127.0.0.1:2181"):
+def run_demo(runs_dir=None, hosts="127.0.0.1:2181", include_final=False):
     preflight()
     from message_protocol import MessageContext
     from kazoo.client import KazooClient
@@ -393,6 +393,9 @@ def run_demo(runs_dir=None, hosts="127.0.0.1:2181"):
                     f"Missing LOCK_WAIT evidence for {rid}")
         summary["checks"] += ["causally ordered, exclusive critical sections",
                               "concurrent request origins", "timestamped request/reply exchanges"]
+        if include_final:
+            from demo_final import check_final_workflow
+            check_final_workflow(cluster, wire, summary, post_id)
         summary["exchanges"] = wire.exchanges
         summary["status"] = "PASS"
         return summary

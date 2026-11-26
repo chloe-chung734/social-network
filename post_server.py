@@ -362,6 +362,34 @@ def create_post():
                               mimetype="application/json")
 
 
+@app.put("/posts/<int:post_id>")
+def edit_post(post_id):
+    """Replace content and caption together in one replicated post record.
+
+    SQLite commits the complete record atomically on each peer. Replication
+    acknowledgment is separate: a lost reply is an unknown outcome, not abort.
+    """
+    data, error = read_json_object()
+    if error:
+        return error
+    content, caption = data.get("content"), data.get("caption")
+    if not isinstance(content, str) or not isinstance(caption, str):
+        return error_response("content and caption must be strings", 400)
+    with protected_write_scope():
+        try:
+            post = get_post(post_id)
+            if post is None:
+                return error_response("Post not found", 404)
+            updated = dict(post, content=content, caption=caption)
+            _local_event("POST_UPDATE_BEGIN", post_id=post_id)
+            update_post(updated, "edit")
+            mark_write_complete()
+            _local_event("POST_UPDATE_CONFIRMED", post_id=post_id)
+        except ChordError as exc:
+            return storage_error(exc)
+    return jsonify({"success": True, "post": updated}), 200
+
+
 @app.post("/posts/retrieve")
 def retrieve_posts():
     data, error = read_json_object()
