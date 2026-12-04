@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Distributed Social Media</title>
+<style>
+:root{color-scheme:light;font:16px/1.5 system-ui,sans-serif;color:#17293d;background:#eef4f6;--ink:#17293d;--teal:#09645e;--line:#d7e3e7}
+*{box-sizing:border-box}body{margin:0}main,header>div{max-width:1150px;margin:auto;padding:22px 26px}header{background:#132e43;color:#fff;border-bottom:5px solid #39b4a6}header>div{display:flex;justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap}
+h1,h2,h3,p{margin:0 0 9px}h1{font-size:clamp(1.6rem,4vw,2.5rem);line-height:1.1}h2{font-size:1.2rem}small,.muted{color:#50667a}.eyebrow{font-weight:750;letter-spacing:.11em;font-size:.72rem;text-transform:uppercase}.topline{color:#8be4d7}
+.columns{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:18px;align-items:start}.stack{display:grid;gap:15px}.panel,.post{background:#fff;border:1px solid var(--line);padding:18px;border-radius:13px}.post{border-left:4px solid #50ad9f;overflow-wrap:anywhere}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.spread{justify-content:space-between}
+button,select,input,textarea{font:inherit;border:1px solid #9db1bc;border-radius:7px;padding:7px 10px;background:#fff;color:var(--ink)}button{cursor:pointer;font-weight:650}button:disabled{cursor:not-allowed;opacity:.55}button.primary{background:var(--teal);color:white;border-color:var(--teal)}button.warn{color:#8c331a;border-color:#ca9a88}textarea,input{width:100%}textarea{min-height:68px;resize:vertical}label{display:block;font-weight:650;margin-top:7px}form button{margin-top:9px}#status{min-height:48px;padding:11px 14px;margin-bottom:14px;background:#dff1ee;border-radius:7px;overflow-wrap:anywhere}#status.error{background:#ffebe3;color:#7c2718}.chip{display:inline-block;border-radius:18px;padding:3px 9px;background:#edf4f6;font-size:.83rem}.note{border-top:1px solid var(--line);padding-top:8px;margin-top:8px}.actions{margin:10px 0}.edit-area{margin-top:12px}footer{padding-top:14px;font-size:.84rem}@media(max-width:760px){.columns{grid-template-columns:1fr}main,header>div{padding:14px}}
+</style>
+</head>
+<body>
+<header><div><div><p class="eyebrow topline">CECS 327 · Live demo</p><h1>Distributed Social Media</h1></div>
+<label for="user">Viewing as <select id="user"><option value="10">Alice</option><option value="11">Bob</option></select></label></div></header>
+<main>
+<p id="status" role="status" aria-live="polite">Connecting to the demo services…</p>
+<div class="columns">
+<section class="stack" aria-label="Social network">
+<div class="panel"><h2>Create a post</h2><form id="publish">
+<label for="caption">Caption</label><textarea id="caption" required maxlength="500" placeholder="What’s on your mind?"></textarea>
+<label for="content">Image URL or filename (optional)</label><input id="content" maxlength="500" placeholder="campus.jpg">
+<button class="primary">Publish post</button>
+</form></div>
+<div class="panel"><div class="row spread"><h2>Feed &amp; your posts</h2><div class="row"><button id="follow">Follow Bob</button><button id="refresh">Refresh</button></div></div><div class="stack" id="posts"></div></div>
+</section>
+<aside class="stack">
+<section class="panel"><h2>Notifications</h2><div id="notes"></div></section>
+<section class="panel"><h2>Distributed system monitor</h2><div id="cluster"></div>
+<label for="selected">Post to inspect or test</label><select id="selected"><option value="">Publish a post first</option></select>
+<p class="note" id="replicas">Select a post and check its replicas.</p>
+<div class="row actions"><button id="inspect">Check replicas</button><button id="concurrent">Run competing edits</button></div>
+<div class="row"><button class="warn" id="crash_coordinator">Stop active coordinator</button><button class="warn" id="crash_peer">Stop primary peer</button></div>
+<p class="muted note">Competing edits replace the selected demo post’s caption and filename. Failure controls only affect this run. After recovery, refresh Bob’s feed and edit the post as Alice.</p>
+</section></aside>
+</div>
+<footer class="muted">Live requests to the course project’s services. Alice and Bob are isolated demo profiles, not real accounts.</footer>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const names = {10:"Alice",11:"Bob"};
+let current = {}, busy = false;
+function node(tag,text,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e}
+function action(label,fn){const b=node("button",label);b.type="button";b.onclick=fn;return b}
+const user = () => Number($("user").value);
+const selected = () => Number($("selected").value) || null;
+function status(message,error=false){$("status").textContent=message;$("status").className=error?"error":""}
+function controls(){
+ document.querySelectorAll("button,input,textarea,select").forEach(e=>{e.disabled=busy});
+ if(!busy){
+  for(const id of ["inspect","concurrent","crash_peer"]) $(id).disabled=!selected();
+  $("crash_peer").disabled ||= !!current.storage_crashed;
+  $("crash_coordinator").disabled=!current.leader || !!current.coordinator_crashed;
+ }
+}
+async function run(actionName, extra={}, done=null){
+ if(busy)return;
+ busy=true; controls();
+ status(actionName.startsWith("crash")?"Waiting for the real services to recover…":"Talking to the demo services…");
+ try{
+  const resp=await fetch("/api",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:actionName,user:user(),...extra})});
+  const data=await resp.json();
+  if(!resp.ok){if(data.state){current=data.state;render()}throw Error(data.error||"The demo did not confirm the action.")}
+  current=data;render(data.selected);
+  $("replicas").textContent=data.evidence
+    ? "Primary: Peer "+data.evidence.primary+" · Backup: Peer "+data.evidence.backup+" · Version "+data.evidence.version+" · "+(data.evidence.synced?"Matching replicas":"Replicas differ")
+    : "Select a post and check its replicas.";
+  status(data.note||"Showing "+names[user()]+"’s view.");
+  if(done)done();
+ }catch(e){status(e.message,true)}
+ finally{busy=false;controls()}
+}
+function render(target){
+ const previous=target||selected(), options=$("selected"), posts=current.posts||[];
+ const visible=posts.filter(p=>p.author===user() || current.feed_ids?.includes(p.id));
+ options.replaceChildren(node("option",posts.length?"Choose a post":"Publish a post first"));
+ options.firstChild.value="";
+ for(const p of posts){const o=node("option","#"+p.id+" · "+p.caption.slice(0,38));o.value=p.id;options.append(o)}
+ if(previous)options.value=previous;
+ if(!selected()&&posts.length)options.value=posts[0].id;
+ $("follow").textContent="Follow "+names[user()===10?11:10];
+ const box=$("posts");box.replaceChildren();
+ if(!visible.length)box.append(node("p","No posts yet. Publish one as Alice, then switch to Bob.","muted"));
+ for(const p of visible){
+  const card=node("article","","post");
+  card.append(node("p",(names[p.author]||"User "+p.author)+" · Post #"+p.id,"eyebrow"),node("p",p.caption));
+  if(p.content)card.append(node("p","Attachment: "+p.content,"muted"));
+  const links=node("div","","row actions");
+  links.append(node("span",(p.likes||[]).length+" likes","chip"),
+    node("span",(p.comments||[]).length+" comments","chip"),
+    action((p.likes||[]).includes(user())?"Liked":"Like",()=>run("like",{post_id:p.id})),
+    action("Inspect storage",()=>run("inspect",{post_id:p.id})));
+  card.append(links);
+  for(const c of p.comments||[])card.append(node("p",(names[c.author]||"User "+c.author)+": "+c.content,"note"));
+  const comment=document.createElement("form");
+  const inp=document.createElement("input");inp.placeholder="Write a comment";inp.setAttribute("aria-label","Comment on post "+p.id);inp.required=true;inp.maxLength=500;
+  comment.append(inp,node("button","Comment"));
+  comment.onsubmit=e=>{e.preventDefault();run("comment",{post_id:p.id,comment:inp.value})};
+  card.append(comment);
+  if(p.author===user()){
+   const edit=document.createElement("details");edit.className="edit-area";
+   const form=document.createElement("form"), cap=document.createElement("textarea"), content=document.createElement("input");
+   cap.value=p.caption;cap.required=true;cap.maxLength=500;cap.setAttribute("aria-label","New caption");
+   content.value=p.content||"";content.maxLength=500;content.setAttribute("aria-label","New attachment filename");
+   form.append(cap,content,node("button","Save edit"));edit.append(node("summary","Edit your post"),form);
+   form.onsubmit=e=>{e.preventDefault();run("edit",{post_id:p.id,caption:cap.value,content:content.value})};card.append(edit);
+  }
+  box.append(card);
+ }
+ const labels={new_post:"published a post",like:"liked your post",comment:"commented on your post",post_liked:"liked your post",post_commented:"commented on your post"};
+ const notes=(current.notifications||[]).map(n=>node("p",(names[n.from_user_id]||"User "+n.from_user_id)+" "+(labels[n.type]||n.type)+" (#"+n.post_id+")","note"));
+ $("notes").replaceChildren(...(notes.length?notes:[node("p","No notifications yet.","muted")]));
+ $("cluster").replaceChildren(node("p","Coordinator: "+(current.leader||"Not ready"),"chip"),
+  node("p","Live storage peers: "+(current.peers||[]).join(", "),"muted"));
+}
+$("publish").onsubmit=e=>{e.preventDefault();run("publish",{caption:$("caption").value,content:$("content").value},()=>e.target.reset())};
+$("user").onchange=()=>run("state");
+$("follow").onclick=()=>run("follow");
+$("refresh").onclick=()=>run("state");
+$("selected").onchange=()=>{$("replicas").textContent="Check replicas for the selected post.";controls()};
+for(const id of ["inspect","concurrent","crash_peer"])$(id).onclick=()=>run(id,{post_id:selected()});
+$("crash_coordinator").onclick=()=>run("crash_coordinator");
+run("state");
+</script>
+</body>
+</html>
